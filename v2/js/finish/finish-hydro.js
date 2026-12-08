@@ -134,7 +134,9 @@ export function fillSeaBasins(mesh, z, ocean, F) {
  */
 export function hydrology(ctx, F) {
     const { mesh, z, ocean, runoff, pet, rain, wetMonths } = ctx, n = mesh.numCells, { adjOffset, adjList, xyz } = mesh;
-    const cellKm2 = 4 * Math.PI * R * R / n, EPS = 1e-4;
+    // (ctx.radiusKm: the planet's radius — its cells' areas and the distances between them; Earth's when left out)
+    const Rh = ctx.radiusKm ?? R, kmOf = Rh === R ? edgeKmOf : (x, a, b) => Rh / R * edgeKmOf(x, a, b);
+    const cellKm2 = 4 * Math.PI * Rh * Rh / n, EPS = 1e-4;
     // ── the priority flood from the sea: each land cell's spill level (fill), its order, the way it was reached ──
     const fill = new Float32Array(n), rank = new Int32Array(n).fill(-1), parent = new Int32Array(n).fill(-1), order = new Int32Array(n);
     const heap = new MinHeap(1 << 16);
@@ -157,7 +159,7 @@ export function hydrology(ctx, F) {
         for (let k = adjOffset[c]; k < adjOffset[c + 1]; k++) {
             const nb = adjList[k];
             if (rank[nb] !== -1 || ocean[nb]) continue;
-            const level = Math.max(fill[c], z[nb]), fk = z[nb] <= fill[c] ? flatKm[c] + edgeKmOf(xyz, c, nb) : 0;
+            const level = Math.max(fill[c], z[nb]), fk = z[nb] <= fill[c] ? flatKm[c] + kmOf(xyz, c, nb) : 0;
             if (parent[nb] === -1 || level < fill[nb] || (level === fill[nb] && fk < flatKm[nb])) { parent[nb] = c; fill[nb] = level; flatKm[nb] = fk; heap.push(flatKey(level, under(nb, fill[c]), fk), nb); }
         }
     }
@@ -175,7 +177,7 @@ export function hydrology(ctx, F) {
         if (pick < 0) pick = parent[c];
         recv[c] = pick;
         const dx = xyz[3 * pick] - xyz[3 * c], dy = xyz[3 * pick + 1] - xyz[3 * c + 1], dz = xyz[3 * pick + 2] - xyz[3 * c + 2];
-        stepKm[c] = R * Math.hypot(dx, dy, dz);
+        stepKm[c] = Rh * Math.hypot(dx, dy, dz);
     }
     // (inside a hollow: a priority flood over its cells from its outlet, on the ground as it is — `ground`, its water at
     // its level: where each cell's water would stand (innerFill). Scratch arrays, stamped)
@@ -217,7 +219,7 @@ export function hydrology(ctx, F) {
             for (let k = adjOffset[a]; k < adjOffset[a + 1]; k++) {
                 const nb = adjList[k];
                 if (hollow[nb] !== own || pathDone[nb] === pathId) continue;
-                const c = pathCost[a] + edgeKmOf(xyz, a, nb) * (F.gorgeLengthKm + Math.max(0, ground(nb) - level)) * (onCourse[nb] === pathId && onCourse[a] === pathId ? keepCourse : 1);
+                const c = pathCost[a] + kmOf(xyz, a, nb) * (F.gorgeLengthKm + Math.max(0, ground(nb) - level)) * (onCourse[nb] === pathId && onCourse[a] === pathId ? keepCourse : 1);
                 if (pathStamp[nb] !== pathId || c < pathCost[nb]) { pathStamp[nb] = pathId; pathCost[nb] = c; pathFrom[nb] = a; pathHeap.push(c, nb); }
             }
         }
@@ -504,7 +506,7 @@ export function hydrology(ctx, F) {
                 const nb = adjList[k];
                 if (lr[nb] !== -1 || !dry(nb)) continue;
                 // (across a flat — a filled pit's ground — its low line, then the nearer first: carve.js flatKey, as the flood from the sea)
-                const level = Math.max(lfill[c], z[nb]), fk = z[nb] <= lfill[c] ? flatKm[c] + edgeKmOf(xyz, c, nb) : 0;
+                const level = Math.max(lfill[c], z[nb]), fk = z[nb] <= lfill[c] ? flatKm[c] + kmOf(xyz, c, nb) : 0;
                 if (lp[nb] === -1 || level < lfill[nb] || (level === lfill[nb] && fk < flatKm[nb])) { lp[nb] = c; lfill[nb] = level; flatKm[nb] = fk; hp.push(flatKey(level, under(nb, lfill[c]), fk), nb); }
             }
         }

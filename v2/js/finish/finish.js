@@ -65,12 +65,15 @@ export function surfaceConfig(F, cfg) {
  *   surfaceConfig's cfg (Generate: v2/js/present/world.js presentSynthesize's `surface`); no pool is needed then
  * @returns {Promise<{mesh: Object, z: Float32Array, ocean: Uint8Array, ms: Object, stats: Object}>}
  */
-export async function finishPlanet({ frame, simMesh, seed, cells, pool = null, closePool = false, onStage = () => {}, F = FINISH, cfg = terrainConfig(), debug = false, climateOptions = {}, driversWidth = cells >= 1.5e6 ? 2048 : 1024, inspect = null, mesh: givenMesh = null, surface = null }) {
+export async function finishPlanet({ frame, simMesh, seed, cells, pool = null, closePool = false, onStage = () => {}, F = FINISH, cfg = terrainConfig(), debug = false, climateOptions = {}, driversWidth = cells >= 1.5e6 ? 2048 : 1024, inspect = null, mesh: givenMesh = null, surface = null, planet = {} }) {
+    // (planet: the world's own water and size — { seaLevelKm, waterShare, radiusKm }; all left out, Earth's and the history's
+    // own sea: the finish is exactly as before. The axial tilt goes to the climate as climateOptions.tiltDeg)
+    const radiusKm = planet.radiusKm ?? R;
     const ms = {}, stats = {};
     let t0 = performance.now();
     const lap = name => { const t = performance.now(); ms[name] = t - t0; t0 = t; };
     onStage('mesh');
-    const mesh = givenMesh ?? terrainMesh(cells), n = mesh.numCells, cellKm2 = 4 * Math.PI * R * R / n;
+    const mesh = givenMesh ?? terrainMesh(cells), n = mesh.numCells, cellKm2 = 4 * Math.PI * radiusKm * radiusKm / n;
     lap('mesh');
 
     // ── F1: the surface, domain-warped (its positions displaced before anything is read there), roughened where high —
@@ -100,6 +103,21 @@ export async function finishPlanet({ frame, simMesh, seed, cells, pool = null, c
     const z = surf.heightKm;
     surf = null; warped = null;
     if (!surface) roughen(mesh, z, seed, F, fade, carveIn.lip);
+    // ── the water level: the sea raised or lowered against the surface's own hypsometry (waterShare: the share of the
+    // planet's cells below the new sea — the mesh's cells have equal areas), or by seaLevelKm; then every height is taken
+    // from the new sea, so everything after (climate, carving, the sea's mask, the rivers) sees more or less sea ──
+    let seaKm = planet.seaLevelKm ?? 0;
+    if (planet.waterShare != null) {
+        const w = planet.waterShare;
+        if (!(w > 0 && w < 1)) throw new Error(`finishPlanet: planet.waterShare must be between 0 and 1 (got ${w})`);
+        const sorted = Float32Array.from(z).sort();
+        seaKm = sorted[Math.min(n - 1, Math.max(0, Math.floor(w * n)))];
+    }
+    if (seaKm !== 0) {
+        for (let c = 0; c < n; c++) z[c] -= seaKm;
+        if (carveIn?.lipBase) for (let c = 0; c < n; c++) carveIn.lipBase[c] -= seaKm;
+    }
+    stats.seaLevelKm = seaKm; stats.radiusKm = radiusKm;
     lap('surface');
 
     // ── the climate, on this surface ──
@@ -269,7 +287,7 @@ export async function finishPlanet({ frame, simMesh, seed, cells, pool = null, c
     const months = { at: (c, m0, M, share, arid) => { corners(climGrid, lat[c], lon[c], bi, bw); for (let j = 0; j < M; j++) { share[j] = at(monthly.share[m0 + j], c); arid[j] = at(monthly.arid[m0 + j], c); } } };
     // (across a flat, the rivers wander as the carving's did: the same meander, read where the water needs it)
     const wander = meanderV ? c => meanderV[c] : meanderAt(mesh, seed, F, fade);
-    const Hy = hydrology({ mesh, z: C.z, ocean, runoff, pet, rain: pAnn, wetMonths, ice, glaciated: I.ice, tectonic: B.tectonic, seaBasin, fillHollows: true, lat, lon, months, wander, debug }, F);
+    const Hy = hydrology({ radiusKm, mesh, z: C.z, ocean, runoff, pet, rain: pAnn, wetMonths, ice, glaciated: I.ice, tectonic: B.tectonic, seaBasin, fillHollows: true, lat, lon, months, wander, debug }, F);
     Object.assign(stats, { water: Hy.stats });
     // (the sea again, after the rivers' gorges)
     ocean = oceanMask(mesh, C.z);
